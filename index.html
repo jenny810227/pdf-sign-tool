@@ -18,6 +18,7 @@
     --muted: #6b7785;
     --accent: #2f5fb3;
     --danger: #d23c3c;
+    --checker: repeating-conic-gradient(#f2f2f2 0% 25%, #fff 0% 50%) 50% / 12px 12px;
   }
   * { box-sizing: border-box; }
   body {
@@ -51,12 +52,6 @@
     background: var(--accent); color: #fff; font-size: 12px; font-weight: bold;
   }
   .file-name { color: var(--muted); max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .sig-preview {
-    height: 36px; max-width: 120px; object-fit: contain;
-    border: 1px dashed var(--line); border-radius: 4px;
-    background: repeating-conic-gradient(#f2f2f2 0% 25%, #fff 0% 50%) 50% / 12px 12px;
-  }
-  .sig-preview[src=""] { display: none; }
   button {
     font: inherit;
     padding: 6px 14px;
@@ -74,15 +69,41 @@
   button.danger:hover { background: #fdeeee; }
   button:disabled { opacity: .45; cursor: not-allowed; }
   label.inline { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); }
-  input[type=text] {
-    font: inherit; padding: 5px 8px; width: 130px;
-    border: 1px solid var(--line); border-radius: 4px;
+  input[type=text], select {
+    font: inherit; padding: 5px 8px;
+    border: 1px solid var(--line); border-radius: 4px; background: #fff;
   }
+  input[type=text] { width: 130px; }
   .hint { color: var(--muted); margin-top: 8px; }
   .error { color: var(--danger); font-weight: bold; margin-top: 8px; white-space: pre-line; }
   .error:empty { display: none; }
   .status { color: var(--accent); margin-top: 6px; }
   .status:empty { display: none; }
+
+  /* 圖檔庫（縮圖） */
+  .sig-list { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .sig-item {
+    position: relative;
+    padding: 2px;
+    border: 2px solid var(--line);
+    border-radius: 5px;
+    background: var(--checker);
+    cursor: pointer;
+  }
+  .sig-item.active { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(47,95,179,.2); }
+  .sig-item img { display: block; height: 36px; max-width: 110px; object-fit: contain; }
+  .sig-item .no {
+    position: absolute; left: -7px; top: -9px;
+    min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px;
+    background: var(--accent); color: #fff; font-size: 11px; line-height: 18px; text-align: center;
+  }
+  .sig-item .rm {
+    position: absolute; right: -8px; top: -9px;
+    width: 18px; height: 18px; border-radius: 50%;
+    background: var(--danger); color: #fff; font-size: 12px; line-height: 18px; text-align: center;
+    display: none;
+  }
+  .sig-item:hover .rm { display: block; }
 
   /* 選取簽名後出現的操作列 */
   .sel-bar {
@@ -91,6 +112,7 @@
     background: #fff7d6; border: 1px solid #f0d77a; border-radius: 6px;
   }
   .sel-bar[hidden] { display: none; }
+  .sel-bar .sep { width: 1px; height: 22px; background: #e5cf7a; }
 
   /* ===== PDF 頁面 ===== */
   #pages { padding: 20px 24px 60px; display: flex; flex-direction: column; align-items: center; gap: 22px; }
@@ -149,9 +171,9 @@
     </div>
     <div class="step">
       <span class="step-no">2</span>
-      <button id="btnImg">選擇簽名圖檔</button>
-      <input type="file" id="inImg" accept="image/png,image/jpeg" hidden>
-      <img id="sigPreview" class="sig-preview" src="" alt="簽名預覽">
+      <button id="btnImg">新增圖檔</button>
+      <input type="file" id="inImg" accept="image/png,image/jpeg" multiple hidden>
+      <div class="sig-list" id="sigList"></div>
       <label class="inline"><input type="checkbox" id="chkWhite" checked>白底轉透明</label>
       <label class="inline">透明度<input type="range" id="rngOpacity" min="20" max="100" value="100"><span id="opacityVal">100%</span></label>
     </div>
@@ -163,13 +185,17 @@
     </div>
   </div>
 
-  <div class="hint">在頁面上點一下就放一個簽名；拖曳可移動，拖右下角藍點可縮放。點選簽名後可以一次複製到所有頁或指定頁。也可以直接把 PDF 或圖檔拖進這個視窗。</div>
+  <div class="hint">可以新增多個圖檔（例如簽名、公司章），點縮圖選擇接下來要放哪一張。在頁面上點一下就放一個；拖曳可移動，拖右下角藍點可縮放。點選已放的圖可以換圖、複製到其他頁。PDF 和圖檔也可以直接拖進這個視窗。</div>
 
   <div class="sel-bar" id="selBar" hidden>
     <span id="selInfo"></span>
+    <label class="inline">換成<select id="selSwap"></select></label>
+    <button id="btnSwapSame">其他頁同位置也一起換</button>
+    <span class="sep"></span>
     <button id="btnCopyAll">複製到所有頁（同一位置）</button>
     <label class="inline">指定頁<input type="text" id="txtPages" placeholder="例：1,3,5-7"></label>
     <button id="btnCopyPages">複製到指定頁</button>
+    <span class="sep"></span>
     <button id="btnDelete" class="danger">刪除這個</button>
   </div>
 
@@ -195,16 +221,20 @@ const state = {
   pageCount: 0,
   viewports: [],        // 每頁 scale=1 的 pdf.js viewport（座標換算用）
   overlays: [],         // 每頁的疊加層 DOM
-  rawImg: null,         // 原始簽名圖
-  sig: null,            // 處理後的簽名：{ dataUrl, w, h, pngBytes }
+  sigs: [],             // 圖檔庫：{ id, no, name, raw, dataUrl, w, h, pngBytes }
+  activeSigId: null,    // 接下來點頁面時要放的圖檔
+  nextSigId: 1,
   opacity: 1,
-  boxes: [],            // 已放置的簽名：{ id, page(1 起算), fx, fy, fw }，皆為佔頁面的比例
+  boxes: [],            // 已放置：{ id, sigId, page(1 起算), fx, fy, fw }，位置與寬度皆為佔頁面的比例
   selectedId: null,
   nextId: 1,
-  lastFw: 0.2           // 新放簽名的預設寬度（佔頁寬比例）
+  lastFw: 0.2           // 新放圖檔的預設寬度（佔頁寬比例）
 };
 
 const $ = id => document.getElementById(id);
+
+// 位置相同的判斷誤差（佔頁面比例）
+const SAME_POS = 0.005;
 
 /* =========================================================
    訊息顯示
@@ -257,7 +287,7 @@ async function loadPdf(file) {
     return;
   }
 
-  // 換新檔：清空舊的簽名位置
+  // 換新檔：清空舊的放置位置（圖檔庫保留）
   state.pdfBytes = buf;
   state.pdfName = file.name;
   state.pageCount = doc.numPages;
@@ -311,10 +341,14 @@ async function loadPdf(file) {
 }
 
 /* =========================================================
-   讀取簽名圖檔並處理（白底轉透明、裁掉空白邊）
+   圖檔庫：新增、處理（白底轉透明、裁掉空白邊）、移除
    ========================================================= */
-async function loadSignature(file) {
-  showError('');
+function getSig(id) {
+  return state.sigs.find(s => s.id === id) || null;
+}
+
+// 新增一個圖檔到圖檔庫，並設為目前要放的圖
+async function addSignature(file) {
   if (!/^image\/(png|jpeg)$/.test(file.type)) {
     showError(`「${file.name}」不是 PNG 或 JPG 圖檔。`);
     return;
@@ -325,18 +359,28 @@ async function loadSignature(file) {
   try {
     await img.decode();
   } catch (err) {
-    showError('圖檔讀取失敗，請換一個檔案。');
+    showError(`「${file.name}」讀取失敗，請換一個檔案。`);
     URL.revokeObjectURL(url);
     return;
   }
-  state.rawImg = img;
-  await processSignature();
   URL.revokeObjectURL(url);
+
+  const sig = { id: state.nextSigId++, name: file.name, raw: img };
+  try {
+    await processSignature(sig);
+  } catch (err) {
+    showError(`「${file.name}」：${err.message}`);
+    return;
+  }
+  state.sigs.push(sig);
+  state.activeSigId = sig.id;
+  renderSigList();
+  renderBoxes();
 }
 
-async function processSignature() {
-  const img = state.rawImg;
-  if (!img) return;
+// 處理一個圖檔：縮小、白底轉透明、裁邊，產生預覽用 dataUrl 與寫入用 PNG
+async function processSignature(sig) {
+  const img = sig.raw;
 
   // 太大的圖先縮小，避免輸出的 PDF 過大
   const maxDim = 1600;
@@ -346,7 +390,7 @@ async function processSignature() {
   let canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
-  let ctx = canvas.getContext('2d');
+  const ctx = canvas.getContext('2d');
   ctx.drawImage(img, 0, 0, w, h);
 
   if ($('chkWhite').checked) {
@@ -372,8 +416,7 @@ async function processSignature() {
     ctx.putImageData(data, 0, 0);
 
     if (maxX < 0) {
-      showError('白底轉透明後圖檔變成全空白，請取消勾選「白底轉透明」或換一張圖。');
-      return;
+      throw new Error('白底轉透明後變成全空白，請取消勾選「白底轉透明」或換一張圖。');
     }
     // 裁切（四周保留 4px）
     const pad = 4;
@@ -390,29 +433,83 @@ async function processSignature() {
 
   // 一律輸出成 PNG（保留透明度）
   const blob = await new Promise(res => canvas.toBlob(res, 'image/png'));
-  const pngBytes = new Uint8Array(await blob.arrayBuffer());
-  state.sig = {
-    dataUrl: canvas.toDataURL('image/png'),
-    w: canvas.width,
-    h: canvas.height,
-    pngBytes
-  };
-  $('sigPreview').src = state.sig.dataUrl;
+  sig.pngBytes = new Uint8Array(await blob.arrayBuffer());
+  sig.dataUrl = canvas.toDataURL('image/png');
+  sig.w = canvas.width;
+  sig.h = canvas.height;
+}
+
+// 切換「白底轉透明」時，所有圖檔重新處理
+async function reprocessAll() {
+  showError('');
+  const errs = [];
+  for (const sig of state.sigs) {
+    try {
+      await processSignature(sig);
+    } catch (err) {
+      errs.push(`「${sig.name}」：${err.message}`);
+    }
+  }
+  if (errs.length) showError(errs.join('\n'));
+  // 圖檔比例可能改變，重新確認每個框都在頁面內
+  state.boxes.forEach(clampBox);
+  renderSigList();
   renderBoxes();
+}
+
+// 從圖檔庫移除（已放在頁面上的也一起移除）
+function removeSignature(id) {
+  const sig = getSig(id);
+  if (!sig) return;
+  const used = state.boxes.filter(b => b.sigId === id).length;
+  if (used && !confirm(`「${sig.name}」已經放在頁面上 ${used} 處，移除圖檔會一併刪掉這些位置。確定嗎？`)) return;
+  state.sigs = state.sigs.filter(s => s.id !== id);
+  state.boxes = state.boxes.filter(b => b.sigId !== id);
+  if (state.selectedId !== null && !state.boxes.some(b => b.id === state.selectedId)) state.selectedId = null;
+  if (state.activeSigId === id) state.activeSigId = state.sigs.length ? state.sigs[state.sigs.length - 1].id : null;
+  renderSigList();
+  renderBoxes();
+}
+
+// 圖檔庫的顯示序號（1、2、3…），用在縮圖與下拉選單
+function sigNo(sig) {
+  return state.sigs.indexOf(sig) + 1;
+}
+
+// 繪製圖檔庫縮圖
+function renderSigList() {
+  const list = $('sigList');
+  list.innerHTML = '';
+  for (const sig of state.sigs) {
+    const el = document.createElement('div');
+    el.className = 'sig-item' + (sig.id === state.activeSigId ? ' active' : '');
+    el.title = `${sig.name}（點一下：接下來放這張）`;
+    el.innerHTML = `<span class="no">${sigNo(sig)}</span><img src="${sig.dataUrl}" alt=""><span class="rm" title="移除這張圖">×</span>`;
+    el.addEventListener('click', e => {
+      if (e.target.classList.contains('rm')) {
+        removeSignature(sig.id);
+        return;
+      }
+      state.activeSigId = sig.id;
+      renderSigList();
+    });
+    list.appendChild(el);
+  }
 }
 
 /* =========================================================
    簽名框的尺寸與位置計算
    ========================================================= */
 
-// 依圖檔長寬比算出簽名框高度（佔頁高比例）
+// 依圖檔長寬比算出框的高度（佔頁高比例）
 function boxFh(b) {
-  if (!state.sig) return b.fw;
+  const sig = getSig(b.sigId);
+  if (!sig) return b.fw;
   const vp = state.viewports[b.page - 1];
-  return b.fw * (state.sig.h / state.sig.w) * (vp.width / vp.height);
+  return b.fw * (sig.h / sig.w) * (vp.width / vp.height);
 }
 
-// 讓簽名框保持在頁面內
+// 讓框保持在頁面內
 function clampBox(b) {
   b.fw = Math.min(Math.max(b.fw, 0.02), 1);
   let fh = boxFh(b);
@@ -425,28 +522,27 @@ function clampBox(b) {
 }
 
 /* =========================================================
-   繪製所有簽名框
+   繪製所有已放置的框
    ========================================================= */
 function renderBoxes() {
   for (const ov of state.overlays) ov.innerHTML = '';
-  if (state.sig) {
-    for (const b of state.boxes) {
-      const ov = state.overlays[b.page - 1];
-      if (!ov) continue;
-      const el = document.createElement('div');
-      el.className = 'sig-box' + (b.id === state.selectedId ? ' selected' : '');
-      el.dataset.id = b.id;
-      el.innerHTML = `<img src="${state.sig.dataUrl}" alt=""><span class="del" title="刪除">×</span><span class="handle" title="拖曳縮放"></span>`;
-      el.querySelector('img').style.opacity = state.opacity;
-      placeBoxEl(el, b);
-      el.addEventListener('pointerdown', onBoxDown);
-      ov.appendChild(el);
-    }
+  for (const b of state.boxes) {
+    const ov = state.overlays[b.page - 1];
+    const sig = getSig(b.sigId);
+    if (!ov || !sig) continue;
+    const el = document.createElement('div');
+    el.className = 'sig-box' + (b.id === state.selectedId ? ' selected' : '');
+    el.dataset.id = b.id;
+    el.innerHTML = `<img src="${sig.dataUrl}" alt=""><span class="del" title="刪除">×</span><span class="handle" title="拖曳縮放"></span>`;
+    el.querySelector('img').style.opacity = state.opacity;
+    placeBoxEl(el, b);
+    el.addEventListener('pointerdown', onBoxDown);
+    ov.appendChild(el);
   }
   updateUi();
 }
 
-// 依比例設定簽名框位置
+// 依比例設定框的位置
 function placeBoxEl(el, b) {
   el.style.left = (b.fx * 100) + '%';
   el.style.top = (b.fy * 100) + '%';
@@ -458,13 +554,37 @@ function placeBoxEl(el, b) {
 function updateUi() {
   const n = state.boxes.length;
   const pages = new Set(state.boxes.map(b => b.page)).size;
-  $('countInfo').textContent = n ? `已放 ${n} 個簽名，分布在 ${pages} 頁` : '';
-  $('btnExport').disabled = !(state.pdfBytes && state.sig && n);
+  $('countInfo').textContent = n ? `已放 ${n} 個，分布在 ${pages} 頁` : '';
+  $('btnExport').disabled = !(state.pdfBytes && n);
   $('btnClear').disabled = !n;
 
   const sel = state.boxes.find(b => b.id === state.selectedId);
   $('selBar').hidden = !sel;
-  if (sel) $('selInfo').textContent = `已選取第 ${sel.page} 頁的簽名：`;
+  if (sel) {
+    $('selInfo').textContent = `已選取第 ${sel.page} 頁的圖：`;
+    // 換圖下拉選單
+    $('selSwap').innerHTML = state.sigs.map(s =>
+      `<option value="${s.id}">${sigNo(s)}. ${escapeHtml(s.name)}</option>`
+    ).join('');
+    $('selSwap').value = String(sel.sigId);
+    // 其他頁同位置的數量
+    const same = sameSpotBoxes(sel).length;
+    $('btnSwapSame').disabled = same === 0;
+    $('btnSwapSame').textContent = same ? `其他頁同位置也一起換（${same} 處）` : '其他頁同位置也一起換';
+  }
+}
+
+// HTML 跳脫（檔名顯示用）
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+// 找出其他頁、位置相同的框
+function sameSpotBoxes(src) {
+  return state.boxes.filter(b =>
+    b.id !== src.id && b.page !== src.page &&
+    Math.abs(b.fx - src.fx) < SAME_POS && Math.abs(b.fy - src.fy) < SAME_POS
+  );
 }
 
 /* =========================================================
@@ -472,18 +592,19 @@ function updateUi() {
    ========================================================= */
 let drag = null;   // 拖曳中的狀態
 
-// 點頁面空白處：放一個新簽名（以點擊處為中心）
+// 點頁面空白處：放一個目前選取的圖檔（以點擊處為中心）
 function onOverlayDown(e) {
   if (e.target !== e.currentTarget) return;
   showError('');
-  if (!state.sig) {
-    showError('請先選擇簽名圖檔（第 2 步）。');
+  if (!getSig(state.activeSigId)) {
+    showError('請先新增圖檔（第 2 步）。');
     return;
   }
   const ov = e.currentTarget;
   const rect = ov.getBoundingClientRect();
   const b = {
     id: state.nextId++,
+    sigId: state.activeSigId,
     page: parseInt(ov.dataset.page, 10),
     fx: 0,
     fy: 0,
@@ -498,7 +619,7 @@ function onOverlayDown(e) {
   renderBoxes();
 }
 
-// 按住簽名框：選取、移動、縮放或刪除
+// 按住框：選取、移動、縮放或刪除
 function onBoxDown(e) {
   e.preventDefault();
   e.stopPropagation();
@@ -569,12 +690,40 @@ function onBoxUp(e) {
   el.removeEventListener('pointerup', onBoxUp);
   el.removeEventListener('pointercancel', onBoxUp);
   drag = null;
+  updateUi();   // 位置變了，「同位置」數量要重算
 }
 
 function deleteBox(id) {
   state.boxes = state.boxes.filter(b => b.id !== id);
   if (state.selectedId === id) state.selectedId = null;
   renderBoxes();
+}
+
+/* =========================================================
+   換圖
+   ========================================================= */
+
+// 把選取的框換成另一張圖（維持寬度，高度依新圖比例）
+function swapSelected(sigId) {
+  const sel = state.boxes.find(b => b.id === state.selectedId);
+  if (!sel || !getSig(sigId)) return;
+  sel.sigId = sigId;
+  clampBox(sel);
+  renderBoxes();
+}
+
+// 其他頁同位置的框也換成跟選取的框同一張圖
+function swapSameSpot() {
+  const sel = state.boxes.find(b => b.id === state.selectedId);
+  if (!sel) return;
+  const list = sameSpotBoxes(sel);
+  for (const b of list) {
+    b.sigId = sel.sigId;
+    b.fw = sel.fw;
+    clampBox(b);
+  }
+  renderBoxes();
+  showStatus(`已把其他頁同位置的 ${list.length} 處換成「${getSig(sel.sigId).name}」。`);
 }
 
 /* =========================================================
@@ -605,7 +754,7 @@ function parsePages(text, max) {
   return [...set];
 }
 
-// 把選取的簽名以相同相對位置、相同寬度比例複製到指定頁
+// 把選取的框以相同相對位置、相同寬度比例、同一張圖複製到指定頁
 function copySelected(pages) {
   const src = state.boxes.find(b => b.id === state.selectedId);
   if (!src) return;
@@ -613,15 +762,15 @@ function copySelected(pages) {
   for (const p of pages) {
     if (p === src.page) continue;
     // 同一頁同一位置已經有了就不重複放
-    const dup = state.boxes.some(b => b.page === p && Math.abs(b.fx - src.fx) < 0.005 && Math.abs(b.fy - src.fy) < 0.005);
+    const dup = state.boxes.some(b => b.page === p && Math.abs(b.fx - src.fx) < SAME_POS && Math.abs(b.fy - src.fy) < SAME_POS);
     if (dup) continue;
-    const b = { id: state.nextId++, page: p, fx: src.fx, fy: src.fy, fw: src.fw };
+    const b = { id: state.nextId++, sigId: src.sigId, page: p, fx: src.fx, fy: src.fy, fw: src.fw };
     clampBox(b);
     state.boxes.push(b);
     added++;
   }
   renderBoxes();
-  showStatus(added ? `已複製到 ${added} 頁。` : '指定的頁面已經有相同位置的簽名，沒有新增。');
+  showStatus(added ? `已複製到 ${added} 頁。` : '指定的頁面已經有相同位置的圖，沒有新增。');
 }
 
 /* =========================================================
@@ -631,8 +780,7 @@ async function exportPdf() {
   showError('');
   if (!libsReady()) return;
   if (!state.pdfBytes) return showError('請先選擇 PDF。');
-  if (!state.sig) return showError('請先選擇簽名圖檔。');
-  if (!state.boxes.length) return showError('還沒有放任何簽名，請在頁面上點一下放置。');
+  if (!state.boxes.length) return showError('還沒有放任何圖，請在頁面上點一下放置。');
 
   $('btnExport').disabled = true;
   showStatus('正在產生 PDF…');
@@ -646,9 +794,16 @@ async function exportPdf() {
       }
       throw err;
     }
-    const png = await pdf.embedPng(state.sig.pngBytes);
-    const pages = pdf.getPages();
 
+    // 每張用到的圖只嵌入一次，多處共用
+    const embedded = new Map();
+    for (const b of state.boxes) {
+      if (!embedded.has(b.sigId)) {
+        embedded.set(b.sigId, await pdf.embedPng(getSig(b.sigId).pngBytes));
+      }
+    }
+
+    const pages = pdf.getPages();
     for (const b of state.boxes) {
       const page = pages[b.page - 1];
       const vp = state.viewports[b.page - 1];
@@ -657,11 +812,11 @@ async function exportPdf() {
       const top = b.fy * vp.height;
       const w = b.fw * vp.width;
       const h = boxFh(b) * vp.height;
-      // 簽名在畫面上的「左下角」換算成 PDF 座標（已處理頁面旋轉與裁切框）
+      // 圖在畫面上的「左下角」換算成 PDF 座標（已處理頁面旋轉與裁切框）
       const [x, y] = vp.convertToPdfPoint(left, top + h);
       // 頁面若有旋轉，圖片也要跟著轉，看起來才會是正的
       const rot = ((page.getRotation().angle % 360) + 360) % 360;
-      page.drawImage(png, {
+      page.drawImage(embedded.get(b.sigId), {
         x,
         y,
         width: w,
@@ -700,13 +855,14 @@ $('inPdf').addEventListener('change', e => {
 });
 
 $('btnImg').addEventListener('click', () => $('inImg').click());
-$('inImg').addEventListener('change', e => {
-  const f = e.target.files[0];
+$('inImg').addEventListener('change', async e => {
+  const files = [...e.target.files];
   e.target.value = '';
-  if (f) loadSignature(f);
+  showError('');
+  for (const f of files) await addSignature(f);
 });
 
-$('chkWhite').addEventListener('change', () => processSignature());
+$('chkWhite').addEventListener('change', () => reprocessAll());
 
 $('rngOpacity').addEventListener('input', e => {
   state.opacity = parseInt(e.target.value, 10) / 100;
@@ -718,11 +874,14 @@ $('btnExport').addEventListener('click', exportPdf);
 
 $('btnClear').addEventListener('click', () => {
   if (!state.boxes.length) return;
-  if (!confirm('確定要清除所有已放置的簽名嗎？')) return;
+  if (!confirm('確定要清除所有已放置的圖嗎？（圖檔庫會保留）')) return;
   state.boxes = [];
   state.selectedId = null;
   renderBoxes();
 });
+
+$('selSwap').addEventListener('change', e => swapSelected(parseInt(e.target.value, 10)));
+$('btnSwapSame').addEventListener('click', swapSameSpot);
 
 $('btnCopyAll').addEventListener('click', () => {
   showError('');
@@ -743,10 +902,11 @@ $('btnDelete').addEventListener('click', () => {
   if (state.selectedId !== null) deleteBox(state.selectedId);
 });
 
-// 鍵盤 Delete／Backspace 刪除選取的簽名（輸入框裡打字時不觸發）
+// 鍵盤 Delete／Backspace 刪除選取的框（輸入框、下拉選單操作時不觸發）
 document.addEventListener('keydown', e => {
+  const tag = document.activeElement.tagName;
   if ((e.key === 'Delete' || e.key === 'Backspace') && state.selectedId !== null &&
-      !['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) {
+      !['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) {
     e.preventDefault();
     deleteBox(state.selectedId);
   }
@@ -756,13 +916,14 @@ document.addEventListener('keydown', e => {
   }
 });
 
-// 整個視窗都可以拖放：PDF 當文件、圖片當簽名
+// 整個視窗都可以拖放：PDF 當文件、圖片加入圖檔庫（可一次拖多張）
 window.addEventListener('dragover', e => e.preventDefault());
-window.addEventListener('drop', e => {
+window.addEventListener('drop', async e => {
   e.preventDefault();
-  for (const f of e.dataTransfer.files) {
-    if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) loadPdf(f);
-    else if (/^image\//.test(f.type)) loadSignature(f);
+  showError('');
+  for (const f of [...e.dataTransfer.files]) {
+    if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) await loadPdf(f);
+    else if (/^image\//.test(f.type)) await addSignature(f);
     else showError(`「${f.name}」不是 PDF 或 PNG／JPG 圖檔。`);
   }
 });
